@@ -502,7 +502,7 @@
                 <div>
                   <div class="text-xs font-bold text-cocoaLight">目前班級代碼</div>
                   <div id="sync-current-code-display" class="text-2xl sm:text-3xl font-mono font-black text-amber-600 tracking-wider mt-0.5">STAR88</div>
-                  <div id="sync-cloud-detail" class="text-xs font-bold text-amber-700 mt-1">🟡 目前為本機儲存模式（設定 Firebase 可開啟雲端即時同步）</div>
+                  <div id="sync-cloud-detail" class="text-xs font-bold text-amber-700 mt-1">🟡 正在初始化同步狀態...</div>
                 </div>
               </div>
               <div class="flex flex-col gap-2 w-full sm:w-auto">
@@ -517,7 +517,7 @@
 
             <!-- 切換班級代碼 -->
             <div class="pt-2 border-t border-sky-200">
-              <label class="block text-xs font-extrabold text-sky-950 mb-1.5">📲 切換或加入班級代碼（需已連接 Firebase 雲端）：</label>
+              <label class="block text-xs font-extrabold text-sky-950 mb-1.5">📲 切換或加入班級代碼（手機與電腦輸入相同代碼即同步）：</label>
               <div class="flex gap-2">
                 <input type="text" id="join-room-input" placeholder="輸入班級代碼（如 STAR88）" class="flex-1 px-4 py-2.5 rounded-xl bg-white border-2 border-sky-300 font-mono uppercase font-black text-cocoa focus:outline-none focus:border-sky-500">
                 <button onclick="switchRoomCode()" class="btn-bounce px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-black text-sm shadow-cute-sm">
@@ -527,15 +527,23 @@
             </div>
           </div>
 
-          <!-- 獨立網頁版專用：貼上 Firebase 設定開啟雲端即時同步 -->
+          <!-- 備份與進階設定 -->
           <div class="bg-white p-5 rounded-3xl border-2 border-amber-200 space-y-3">
             <h4 class="font-black text-sm text-cocoa flex items-center gap-1.5">
-              <span>🔥</span> 開啟多裝置雲端即時同步（獨立網頁部署專用）
+              <span>🔥</span> Firebase Realtime Database 雲端設定（已內建您的專案設定）
             </h4>
-            <p class="text-xs text-cocoaLight leading-relaxed">
-              若您將此 HTML 檔案放到自己的網頁空間（如 GitHub Pages），只要前往免費的 <a href="https://console.firebase.google.com/" target="_blank" class="underline text-amber-700 font-bold">Firebase Console</a> 建立專案並開啟 Firestore Database（測試模式），將 <code class="bg-cream px-1 rounded">firebaseConfig</code> 貼入下方並儲存，即可在電腦與手機間<strong>永久即時同步</strong>！
-            </p>
-            <textarea id="firebase-config-input" rows="4" placeholder='貼上 Firebase 設定 JSON，例如：&#10;{"apiKey":"AIza...","authDomain":"xxx.firebaseapp.com","projectId":"xxx"}' class="w-full p-3 rounded-xl bg-cream border-2 border-amber-200 font-mono text-xs text-cocoa focus:outline-none focus:border-amber-400"></textarea>
+            <div class="bg-rose-50 border border-rose-200 rounded-2xl p-3 text-xs text-rose-900 space-y-2">
+              <div class="font-black">⚠️ 若看到「需要開啟資料庫讀寫規則」，請依以下步驟開啟（只需做一次）：</div>
+              <ol class="list-decimal list-inside space-y-1 text-rose-800">
+                <li>前往 Firebase Console 的 <strong>Realtime Database → 規則 (Rules)</strong> 分頁</li>
+                <li>將內容貼上以下規則並點擊<strong>「發布 (Publish)」</strong>：</li>
+              </ol>
+              <div class="flex items-center justify-between bg-white px-3 py-2 rounded-xl border border-rose-200 font-mono text-[11px] text-cocoa">
+                <code>{ "rules": { ".read": true, ".write": true } }</code>
+                <button onclick="copyFirebaseRules()" class="px-2.5 py-1 rounded-lg bg-rose-500 text-white font-sans font-bold hover:bg-rose-600 shrink-0">複製規則</button>
+              </div>
+            </div>
+            <textarea id="firebase-config-input" rows="2" placeholder='貼上自訂 Firebase 設定 JSON（留空則使用預設內建設定）' class="w-full p-3 rounded-xl bg-cream border-2 border-amber-200 font-mono text-xs text-cocoa focus:outline-none focus:border-amber-400"></textarea>
             <div class="flex justify-between items-center gap-2">
               <label class="cursor-pointer px-3 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-cocoa font-bold text-xs">
                 📂 匯入備份 JSON
@@ -599,11 +607,11 @@
     </div>
   </div>
 
-  <!-- ==================== 核心邏輯（支援本機永久儲存 + Firebase 雲端同步） ==================== -->
+  <!-- ==================== 核心邏輯（本機永久儲存 + Firebase Realtime Database 雲端同步） ==================== -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-    import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-    import { getFirestore, doc, getDoc, setDoc, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getDatabase, ref, get, set, onValue, off } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-database.js";
 
     // 可愛動物與水果頭像庫
     const CUTE_AVATARS = [
@@ -667,18 +675,18 @@
     let currentActionTarget = null;
     let soundEnabled = true;
 
-    // 雲端同步變數
+    // 雲端同步變數 (Firebase Realtime Database)
     let db = null;
     let auth = null;
-    let currentUser = null;
     let roomCode = '';
-    let unsubscribeSnapshot = null;
-    const appId = typeof __app_id !== 'undefined' ? __app_id : 'linzter01-class-star';
+    let currentRoomRef = null;
+    let isApplyingRemote = false;
 
-    // 內建您的專屬 Firebase 設定（可直接使用跨裝置雲端即時同步）
+    // 內建專屬 Firebase Realtime Database 設定
     const EMBEDDED_FIREBASE_CONFIG = {
       apiKey: "AIzaSyCSaNV2CVjRWm7P0DtXmyiVHkH0ihQMzA4",
       authDomain: "linzter01.firebaseapp.com",
+      databaseURL: "https://linzter01-default-rtdb.firebaseio.com",
       projectId: "linzter01",
       storageBucket: "linzter01.firebasestorage.app",
       messagingSenderId: "969156311836",
@@ -710,9 +718,47 @@
       } catch (e) { /* 忽略瀏覽器音訊限制 */ }
     }
 
+    // ==================== 資料儲存與同步核心 ====================
+    function saveState() {
+      appState.updatedAt = Date.now();
+      try {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(appState));
+      } catch (e) {
+        console.warn('本機儲存空間寫入失敗:', e);
+      }
+      renderAll();
+
+      if (db && currentRoomRef && !isApplyingRemote) {
+        set(currentRoomRef, appState).catch((err) => {
+          if (String(err.message).includes('Permission denied')) {
+            updateSyncIndicator('permission', '需開啟 Firebase 資料庫讀寫規則（點此查看）');
+          }
+        });
+      }
+    }
+
+    function applyRemoteData(remoteVal) {
+      if (!remoteVal) return;
+      isApplyingRemote = true;
+      appState = {
+        className: remoteVal.className || appState.className,
+        teacherName: remoteVal.teacherName || appState.teacherName,
+        displayMode: remoteVal.displayMode || appState.displayMode,
+        students: Array.isArray(remoteVal.students) ? remoteVal.students : [],
+        rules: Array.isArray(remoteVal.rules) ? remoteVal.rules : DEFAULT_RULES,
+        history: Array.isArray(remoteVal.history) ? remoteVal.history : [],
+        updatedAt: remoteVal.updatedAt || Date.now()
+      };
+      try {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(appState));
+      } catch (e) { /* 忽略 */ }
+      renderAll();
+      isApplyingRemote = false;
+    }
+
     // ==================== 初始化：本機永久保留 + 雲端同步 ====================
     async function initApp() {
-      // 1. 先載入本機永久儲存資料（確保重新整理或離線也永遠保留）
+      // 1. 載入本機永久儲存資料
       try {
         const savedLocal = localStorage.getItem(LOCAL_STORAGE_KEY);
         if (savedLocal) {
@@ -735,7 +781,7 @@
       renderSyncQRCode(roomCode);
       renderAll();
 
-      // 3. 優先使用內建環境變數、其次為老師自訂設定、預設直接啟用您提供的 EMBEDDED_FIREBASE_CONFIG
+      // 3. 連線 Firebase Realtime Database
       let fbConfigObj = EMBEDDED_FIREBASE_CONFIG;
       if (typeof __firebase_config !== 'undefined' && __firebase_config) {
         fbConfigObj = JSON.parse(__firebase_config);
@@ -750,116 +796,85 @@
       }
 
       if (fbConfigObj && fbConfigObj.apiKey) {
+        if (!fbConfigObj.databaseURL && fbConfigObj.projectId) {
+          fbConfigObj.databaseURL = `https://${fbConfigObj.projectId}-default-rtdb.firebaseio.com`;
+        }
         await connectFirebase(fbConfigObj);
       } else {
-        updateSyncIndicator('local', '本機已永久儲存（可設定雲端同步）');
+        updateSyncIndicator('local', '本機已永久儲存');
       }
     }
 
-    // 連線 Firebase 並開啟即時同步
+    // 連線 Firebase Realtime Database 並開啟即時同步
     async function connectFirebase(firebaseConfig) {
       try {
-        updateSyncIndicator('syncing', '正在連線雲端...');
-        const app = initializeApp(firebaseConfig, 'classStarApp_' + Date.now());
+        updateSyncIndicator('syncing', '正在連線即時資料庫...');
+        const app = initializeApp(firebaseConfig, 'classStarRTDB_' + Date.now());
         auth = getAuth(app);
-        db = getFirestore(app);
+        db = getDatabase(app);
 
-        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-          try {
+        try {
+          if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
             await signInWithCustomToken(auth, __initial_auth_token);
-          } catch (e) {
+          } else {
             await signInAnonymously(auth);
           }
-        } else {
-          await signInAnonymously(auth);
+        } catch (authErr) {
+          console.warn('匿名驗證略過，直接連線 Realtime Database:', authErr.message);
         }
 
-        onAuthStateChanged(auth, async (user) => {
-          if (!user) return;
-          currentUser = user;
-          await connectToRoom(roomCode, true);
-        });
+        await connectToRoom(roomCode, true);
       } catch (err) {
         console.error('Firebase 連線失敗:', err);
         updateSyncIndicator('local', '本機已永久儲存（雲端未連線）');
       }
     }
 
-    // 連線至指定班級代碼並監聽即時變化
+    // 連線至指定班級代碼並監聽 Realtime Database 即時變化
     async function connectToRoom(code, createIfMissing = false) {
-      if (!db || !currentUser) return;
+      if (!db) return;
       roomCode = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
       localStorage.setItem(LOCAL_ROOM_KEY, roomCode);
       document.getElementById('header-room-code').textContent = roomCode;
       document.getElementById('sync-current-code-display').textContent = roomCode;
       renderSyncQRCode(roomCode);
 
-      if (unsubscribeSnapshot) {
-        unsubscribeSnapshot();
-        unsubscribeSnapshot = null;
+      if (currentRoomRef) {
+        off(currentRoomRef);
+        currentRoomRef = null;
       }
 
-      const roomDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'class_rooms', roomCode);
+      currentRoomRef = ref(db, `class_rooms/${roomCode}`);
       try {
-        const snap = await getDoc(roomDocRef);
+        const snap = await get(currentRoomRef);
         if (snap.exists()) {
-          applyRemoteData(snap.data());
+          applyRemoteData(snap.val());
         } else if (createIfMissing) {
-          await setDoc(roomDocRef, { ...appState, updatedAt: serverTimestamp() });
+          await set(currentRoomRef, { ...appState, updatedAt: Date.now() });
         }
 
-        unsubscribeSnapshot = onSnapshot(roomDocRef, (docSnap) => {
-          if (docSnap.exists() && !docSnap.metadata.hasPendingWrites) {
-            applyRemoteData(docSnap.data());
+        onValue(currentRoomRef, (snapshot) => {
+          if (snapshot.exists()) {
+            const val = snapshot.val();
+            if (val.updatedAt !== appState.updatedAt) {
+              applyRemoteData(val);
+            }
             updateSyncIndicator('online', `雲端雙向即時同步中（${roomCode}）`);
           }
+        }, (err) => {
+          if (String(err.message).includes('Permission denied')) {
+            updateSyncIndicator('permission', '需開啟 Firebase 資料庫讀寫規則（點此查看）');
+          } else {
+            updateSyncIndicator('local', '本機已永久儲存（雲端離線）');
+          }
         });
+
         updateSyncIndicator('online', `雲端雙向即時同步中（${roomCode}）`);
       } catch (e) {
-        console.error('讀取雲端教室錯誤:', e);
-        updateSyncIndicator('local', '本機已永久儲存（雲端權限受限）');
-      }
-    }
-
-    function applyRemoteData(data) {
-      appState = {
-        className: data.className || appState.className,
-        teacherName: data.teacherName || appState.teacherName,
-        displayMode: data.displayMode || appState.displayMode,
-        students: Array.isArray(data.students) ? data.students : appState.students,
-        rules: Array.isArray(data.rules) ? data.rules : appState.rules,
-        history: Array.isArray(data.history) ? data.history : appState.history,
-        updatedAt: Date.now()
-      };
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(appState));
-      renderAll();
-    }
-
-    // 儲存狀態（同時寫入本機永久保留 + 雲端即時同步）
-    async function saveState() {
-      appState.updatedAt = Date.now();
-      try {
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(appState));
-      } catch (e) { console.warn('寫入本機儲存失敗:', e); }
-      renderAll();
-
-      if (db && currentUser && roomCode) {
-        updateSyncIndicator('syncing', '正在同步至雲端...');
-        try {
-          const roomDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'class_rooms', roomCode);
-          await setDoc(roomDocRef, {
-            className: appState.className,
-            teacherName: appState.teacherName,
-            displayMode: appState.displayMode,
-            students: appState.students,
-            rules: appState.rules,
-            history: appState.history,
-            updatedAt: serverTimestamp()
-          }, { merge: true });
-          updateSyncIndicator('online', `雲端雙向即時同步中（${roomCode}）`);
-        } catch (err) {
-          console.error('雲端寫入失敗:', err);
-          updateSyncIndicator('local', '本機已永久儲存');
+        if (String(e.message).includes('Permission denied')) {
+          updateSyncIndicator('permission', '需開啟 Firebase 資料庫讀寫規則（點此查看）');
+        } else {
+          updateSyncIndicator('local', '本機已永久儲存（雲端離線）');
         }
       }
     }
@@ -878,11 +893,17 @@
         }
       } else if (status === 'syncing') {
         dot.className += 'bg-amber-400 animate-ping';
+      } else if (status === 'permission') {
+        dot.className += 'bg-rose-500 animate-pulse';
+        if (detailEl) {
+          detailEl.className = 'text-xs font-bold text-rose-600 mt-1';
+          detailEl.textContent = '🔴 資料庫權限未開啟：請依下方步驟貼上規則並點擊「發布」';
+        }
       } else {
         dot.className += 'bg-emerald-500';
         if (detailEl) {
           detailEl.className = 'text-xs font-bold text-amber-700 mt-1';
-          detailEl.textContent = '🟡 目前為本機永久儲存模式（填入下方 Firebase 設定可開啟多裝置雲端同步）';
+          detailEl.textContent = '🟡 目前為本機永久儲存模式';
         }
       }
     }
@@ -1456,7 +1477,7 @@
       showToast('🗑️ 已刪除該加減分項目');
     };
 
-    // 儲存自訂 Firebase 設定（獨立部署開啟雲端即時同步）
+    // 儲存自訂 Firebase 設定
     window.saveCustomFirebaseConfig = async function() {
       const raw = document.getElementById('firebase-config-input').value.trim();
       if (!raw) {
@@ -1487,7 +1508,7 @@
       document.getElementById('header-room-code').textContent = roomCode;
       document.getElementById('sync-current-code-display').textContent = roomCode;
       renderSyncQRCode(roomCode);
-      if (db && currentUser) {
+      if (db) {
         await connectToRoom(roomCode, false);
       }
       document.getElementById('join-room-input').value = '';
@@ -1504,18 +1525,28 @@
       showToast(`📋 已複製班級代碼「${roomCode}」！`);
     };
 
-    // 匯出 / 匯入 JSON 備份檔
+    window.copyFirebaseRules = function() {
+      const rulesText = JSON.stringify({ rules: { ".read": true, ".write": true } }, null, 2);
+      const temp = document.createElement('textarea');
+      temp.value = rulesText;
+      document.body.appendChild(temp);
+      temp.select();
+      document.execCommand('copy');
+      document.body.removeChild(temp);
+      showToast('📋 已複製安全規則！請貼到 Firebase 規則分頁並按「發布」');
+    };
+
     window.exportBackupJSON = function() {
       const blob = new Blob([JSON.stringify(appState, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${appState.className}_完整備份_${new Date().toISOString().slice(0, 10)}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `${appState.className}_班級資料備份_${new Date().toISOString().slice(0, 10)}.json`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
       URL.revokeObjectURL(url);
-      showToast('📦 班級資料備份檔已下載！');
+      showToast('📦 備份檔已匯出下載！');
     };
 
     window.importBackupJSON = function(event) {
