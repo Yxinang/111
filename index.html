@@ -673,7 +673,18 @@
     let currentUser = null;
     let roomCode = '';
     let unsubscribeSnapshot = null;
-    const appId = typeof __app_id !== 'undefined' ? __app_id : 'standalone-class-star';
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'linzter01-class-star';
+
+    // 內建您的專屬 Firebase 設定（可直接使用跨裝置雲端即時同步）
+    const EMBEDDED_FIREBASE_CONFIG = {
+      apiKey: "AIzaSyCSaNV2CVjRWm7P0DtXmyiVHkH0ihQMzA4",
+      authDomain: "linzter01.firebaseapp.com",
+      projectId: "linzter01",
+      storageBucket: "linzter01.firebasestorage.app",
+      messagingSenderId: "969156311836",
+      appId: "1:969156311836:web:18b4c4dc1db5fa98a358d9",
+      measurementId: "G-EET067TDTF"
+    };
 
     // ==================== 音效引擎 (Tone.js) ====================
     function playChime(isPositive) {
@@ -724,8 +735,8 @@
       renderSyncQRCode(roomCode);
       renderAll();
 
-      // 3. 檢查是否有 Firebase 設定（內建環境或老師自行填入的設定）
-      let fbConfigObj = null;
+      // 3. 優先使用內建環境變數、其次為老師自訂設定、預設直接啟用您提供的 EMBEDDED_FIREBASE_CONFIG
+      let fbConfigObj = EMBEDDED_FIREBASE_CONFIG;
       if (typeof __firebase_config !== 'undefined' && __firebase_config) {
         fbConfigObj = JSON.parse(__firebase_config);
       } else {
