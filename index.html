@@ -506,6 +506,12 @@
                 </div>
               </div>
               <div class="flex flex-col gap-2 w-full sm:w-auto">
+                <button onclick="forcePushToCloud()" class="btn-bounce px-4 py-2 rounded-xl bg-coral hover:bg-rose-500 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-cute-btn">
+                  <span>⬆️</span> 強制上傳本機資料
+                </button>
+                <button onclick="forcePullFromCloud()" class="btn-bounce px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-cute-sm">
+                  <span>⬇️</span> 強制從雲端下載
+                </button>
                 <button onclick="copyRoomCode()" class="btn-bounce px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-500 text-amber-950 font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-cute-sm">
                   <span>🔑</span> 複製班級代碼
                 </button>
@@ -613,7 +619,6 @@
     import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
     import { getDatabase, ref, get, set, onValue, off } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-database.js";
 
-    // 可愛動物與水果頭像庫
     const CUTE_AVATARS = [
       '🐻', '🐰', '🐱', '🐶', '🐼', '🐨', '🦊', '🐯',
       '🦁', '🐮', '🐷', '🐸', '🐵', '🐥', '🐧', '🦄',
@@ -621,7 +626,6 @@
       '🐳', '🐙', '🐢', '🦋', '🐝', '🐞', '🦔', '🐿️'
     ];
 
-    // 學生卡片馬卡龍色系
     const CARD_THEMES = [
       { bg: 'bg-white', border: 'border-amber-200', badge: 'bg-butter text-amber-900' },
       { bg: 'bg-white', border: 'border-rose-200', badge: 'bg-peach text-rose-900' },
@@ -630,7 +634,6 @@
       { bg: 'bg-white', border: 'border-purple-200', badge: 'bg-lavender text-purple-900' }
     ];
 
-    // 預設加減分項目
     const DEFAULT_RULES = [
       { id: 'r1', label: '舉手發言', points: 1, icon: '🙋' },
       { id: 'r2', label: '熱心助人', points: 2, icon: '🤝' },
@@ -643,7 +646,6 @@
       { id: 'r9', label: '未準時交', points: -1, icon: '⏰' }
     ];
 
-    // 預設示範名單
     const DEFAULT_STUDENTS = [
       { id: 'stu_1', number: '01', name: '王小明', score: 0, avatar: '🐻' },
       { id: 'stu_2', number: '02', name: '陳小華', score: 0, avatar: '🐰' },
@@ -656,33 +658,30 @@
     const LOCAL_STORAGE_KEY = 'class_star_manager_data_v1';
     const LOCAL_ROOM_KEY = 'class_star_room_code_v1';
     const LOCAL_FB_CONFIG_KEY = 'class_star_firebase_config_v1';
+    const DEFAULT_FIXED_ROOM = 'STAR88';
 
-    // 全域狀態
     let appState = {
       className: '快樂向日葵班',
       teacherName: '林老師',
-      displayMode: 'both', // 'both' | 'name' | 'number'
+      displayMode: 'both',
       students: [...DEFAULT_STUDENTS],
       rules: [...DEFAULT_RULES],
       history: [],
-      updatedAt: Date.now()
+      updatedAt: 0
     };
 
-    // 介面互動狀態
-    let sortMode = 'number'; // 'number' | 'score'
+    let sortMode = 'number';
     let isMultiSelect = false;
     let selectedStudentIds = new Set();
     let currentActionTarget = null;
     let soundEnabled = true;
 
-    // 雲端同步變數 (Firebase Realtime Database)
     let db = null;
     let auth = null;
     let roomCode = '';
     let currentRoomRef = null;
     let isApplyingRemote = false;
 
-    // 內建專屬 Firebase Realtime Database 設定
     const EMBEDDED_FIREBASE_CONFIG = {
       apiKey: "AIzaSyCSaNV2CVjRWm7P0DtXmyiVHkH0ihQMzA4",
       authDomain: "linzter01.firebaseapp.com",
@@ -694,13 +693,11 @@
       measurementId: "G-EET067TDTF"
     };
 
-    // ==================== 音效引擎 (Tone.js) ====================
+    // ==================== 音效引擎 ====================
     function playChime(isPositive) {
       if (!soundEnabled || typeof Tone === 'undefined') return;
       try {
-        if (Tone.context.state !== 'running') {
-          Tone.start();
-        }
+        if (Tone.context.state !== 'running') Tone.start();
         const synth = new Tone.Synth({
           oscillator: { type: 'triangle' },
           envelope: { attack: 0.01, decay: 0.15, sustain: 0.05, release: 0.3 }
@@ -715,7 +712,11 @@
           synth.triggerAttackRelease('E4', '16n', now);
           synth.triggerAttackRelease('C4', '8n', now + 0.1);
         }
-      } catch (e) { /* 忽略瀏覽器音訊限制 */ }
+      } catch (e) {}
+    }
+
+    function sanitizeForFirebase(obj) {
+      return JSON.parse(JSON.stringify(obj));
     }
 
     // ==================== 資料儲存與同步核心 ====================
@@ -729,11 +730,19 @@
       renderAll();
 
       if (db && currentRoomRef && !isApplyingRemote) {
-        set(currentRoomRef, appState).catch((err) => {
-          if (String(err.message).includes('Permission denied')) {
-            updateSyncIndicator('permission', '需開啟 Firebase 資料庫讀寫規則（點此查看）');
-          }
-        });
+        const cleanData = sanitizeForFirebase(appState);
+        set(currentRoomRef, cleanData)
+          .then(() => {
+            updateSyncIndicator('online', `雲端即時同步中（${roomCode}）`);
+          })
+          .catch((err) => {
+            console.error('寫入 Firebase 失敗:', err);
+            if (String(err.message).includes('Permission denied')) {
+              updateSyncIndicator('permission', '需開啟 Firebase 資料庫讀寫規則（點此查看）');
+            } else {
+              updateSyncIndicator('error', `同步失敗：${err.message}`);
+            }
+          });
       }
     }
 
@@ -751,29 +760,27 @@
       };
       try {
         localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(appState));
-      } catch (e) { /* 忽略 */ }
+      } catch (e) {}
       renderAll();
       isApplyingRemote = false;
     }
 
-    // ==================== 初始化：本機永久保留 + 雲端同步 ====================
+    // ==================== 初始化 ====================
     async function initApp() {
-      // 1. 載入本機永久儲存資料
       try {
         const savedLocal = localStorage.getItem(LOCAL_STORAGE_KEY);
         if (savedLocal) {
           const parsed = JSON.parse(savedLocal);
           appState = { ...appState, ...parsed };
         }
-      } catch (e) { console.warn('讀取本機儲存失敗:', e); }
+      } catch (e) {}
 
-      // 2. 取得班級代碼
       const urlParams = new URLSearchParams(window.location.search);
       const urlRoom = urlParams.get('room');
       if (urlRoom && urlRoom.trim().length >= 3) {
         roomCode = urlRoom.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
       } else {
-        roomCode = localStorage.getItem(LOCAL_ROOM_KEY) || ('STAR' + Math.floor(10 + Math.random() * 90));
+        roomCode = localStorage.getItem(LOCAL_ROOM_KEY) || DEFAULT_FIXED_ROOM;
       }
       localStorage.setItem(LOCAL_ROOM_KEY, roomCode);
       document.getElementById('header-room-code').textContent = roomCode;
@@ -781,7 +788,6 @@
       renderSyncQRCode(roomCode);
       renderAll();
 
-      // 3. 連線 Firebase Realtime Database
       let fbConfigObj = EMBEDDED_FIREBASE_CONFIG;
       if (typeof __firebase_config !== 'undefined' && __firebase_config) {
         fbConfigObj = JSON.parse(__firebase_config);
@@ -791,7 +797,7 @@
           try {
             fbConfigObj = JSON.parse(customFb);
             document.getElementById('firebase-config-input').value = customFb;
-          } catch (e) { /* 忽略格式錯誤 */ }
+          } catch (e) {}
         }
       }
 
@@ -805,10 +811,9 @@
       }
     }
 
-    // 連線 Firebase Realtime Database 並開啟即時同步
     async function connectFirebase(firebaseConfig) {
       try {
-        updateSyncIndicator('syncing', '正在連線即時資料庫...');
+        updateSyncIndicator('syncing', '正在連線雲端資料庫...');
         const app = initializeApp(firebaseConfig, 'classStarRTDB_' + Date.now());
         auth = getAuth(app);
         db = getDatabase(app);
@@ -820,18 +825,17 @@
             await signInAnonymously(auth);
           }
         } catch (authErr) {
-          console.warn('匿名驗證略過，直接連線 Realtime Database:', authErr.message);
+          console.warn('匿名驗證略過，直接嘗試連線資料庫:', authErr.message);
         }
 
         await connectToRoom(roomCode, true);
       } catch (err) {
-        console.error('Firebase 連線失敗:', err);
-        updateSyncIndicator('local', '本機已永久儲存（雲端未連線）');
+        console.error('Firebase 初始化失敗:', err);
+        updateSyncIndicator('error', `連線錯誤：${err.message}`);
       }
     }
 
-    // 連線至指定班級代碼並監聽 Realtime Database 即時變化
-    async function connectToRoom(code, createIfMissing = false) {
+    async function connectToRoom(code, allowAutoInit = false) {
       if (!db) return;
       roomCode = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
       localStorage.setItem(LOCAL_ROOM_KEY, roomCode);
@@ -849,35 +853,72 @@
         const snap = await get(currentRoomRef);
         if (snap.exists()) {
           applyRemoteData(snap.val());
-        } else if (createIfMissing) {
-          await set(currentRoomRef, { ...appState, updatedAt: Date.now() });
+        } else if (allowAutoInit && appState.updatedAt > 0) {
+          await set(currentRoomRef, sanitizeForFirebase(appState));
         }
 
         onValue(currentRoomRef, (snapshot) => {
           if (snapshot.exists()) {
             const val = snapshot.val();
-            if (val.updatedAt !== appState.updatedAt) {
+            if (val.updatedAt && val.updatedAt !== appState.updatedAt) {
               applyRemoteData(val);
             }
-            updateSyncIndicator('online', `雲端雙向即時同步中（${roomCode}）`);
           }
+          updateSyncIndicator('online', `雲端雙向即時同步中（${roomCode}）`);
         }, (err) => {
           if (String(err.message).includes('Permission denied')) {
             updateSyncIndicator('permission', '需開啟 Firebase 資料庫讀寫規則（點此查看）');
           } else {
-            updateSyncIndicator('local', '本機已永久儲存（雲端離線）');
+            updateSyncIndicator('error', `監聽中斷：${err.message}`);
           }
         });
 
         updateSyncIndicator('online', `雲端雙向即時同步中（${roomCode}）`);
       } catch (e) {
+        console.error('讀取房間失敗:', e);
         if (String(e.message).includes('Permission denied')) {
           updateSyncIndicator('permission', '需開啟 Firebase 資料庫讀寫規則（點此查看）');
         } else {
-          updateSyncIndicator('local', '本機已永久儲存（雲端離線）');
+          updateSyncIndicator('error', `連線異常：${e.message}`);
         }
       }
     }
+
+    // 手動強制上傳本機資料至雲端
+    window.forcePushToCloud = async function() {
+      if (!db || !currentRoomRef) {
+        showToast('❌ 尚未連線雲端資料庫');
+        return;
+      }
+      try {
+        appState.updatedAt = Date.now();
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(appState));
+        await set(currentRoomRef, sanitizeForFirebase(appState));
+        updateSyncIndicator('online', `雲端雙向即時同步中（${roomCode}）`);
+        showToast(`⬆️ 已將本機資料強制上傳至「${roomCode}」！`);
+      } catch (e) {
+        showToast(`❌ 上傳失敗：${e.message}`);
+      }
+    };
+
+    // 手動強制從雲端下載資料覆蓋本機
+    window.forcePullFromCloud = async function() {
+      if (!db || !currentRoomRef) {
+        showToast('❌ 尚未連線雲端資料庫');
+        return;
+      }
+      try {
+        const snap = await get(currentRoomRef);
+        if (snap.exists()) {
+          applyRemoteData(snap.val());
+          showToast(`⬇️ 已從「${roomCode}」下載最新雲端資料！`);
+        } else {
+          showToast(`⚠️ 雲端「${roomCode}」目前沒有任何資料`);
+        }
+      } catch (e) {
+        showToast(`❌ 下載失敗：${e.message}`);
+      }
+    };
 
     function updateSyncIndicator(status, text) {
       const dot = document.getElementById('sync-status-dot');
@@ -893,11 +934,11 @@
         }
       } else if (status === 'syncing') {
         dot.className += 'bg-amber-400 animate-ping';
-      } else if (status === 'permission') {
+      } else if (status === 'permission' || status === 'error') {
         dot.className += 'bg-rose-500 animate-pulse';
         if (detailEl) {
           detailEl.className = 'text-xs font-bold text-rose-600 mt-1';
-          detailEl.textContent = '🔴 資料庫權限未開啟：請依下方步驟貼上規則並點擊「發布」';
+          detailEl.textContent = `🔴 ${text}`;
         }
       } else {
         dot.className += 'bg-emerald-500';
@@ -1028,7 +1069,7 @@
       }).join('');
     };
 
-    // ==================== 互動操作：點擊卡片與加減分 ====================
+    // ==================== 互動操作 ====================
     window.handleCardClick = function(studentId) {
       if (isMultiSelect) {
         if (selectedStudentIds.has(studentId)) {
@@ -1477,7 +1518,6 @@
       showToast('🗑️ 已刪除該加減分項目');
     };
 
-    // 儲存自訂 Firebase 設定
     window.saveCustomFirebaseConfig = async function() {
       const raw = document.getElementById('firebase-config-input').value.trim();
       if (!raw) {
@@ -1491,7 +1531,7 @@
         }
         localStorage.setItem(LOCAL_FB_CONFIG_KEY, JSON.stringify(parsed));
         await connectFirebase(parsed);
-        showToast('🔥 雲端同步連線成功！現在手機與電腦會即時同步！');
+        showToast('🔥 雲端同步連線成功！');
       } catch (e) {
         showToast('❌ 設定格式不正確，請確認為有效的 JSON 格式');
       }
@@ -1516,23 +1556,27 @@
     };
 
     window.copyRoomCode = function() {
-      const temp = document.createElement('textarea');
-      temp.value = roomCode;
-      document.body.appendChild(temp);
-      temp.select();
-      document.execCommand('copy');
-      document.body.removeChild(temp);
+      navigator.clipboard?.writeText(roomCode).catch(() => {
+        const temp = document.createElement('textarea');
+        temp.value = roomCode;
+        document.body.appendChild(temp);
+        temp.select();
+        document.execCommand('copy');
+        document.body.removeChild(temp);
+      });
       showToast(`📋 已複製班級代碼「${roomCode}」！`);
     };
 
     window.copyFirebaseRules = function() {
       const rulesText = JSON.stringify({ rules: { ".read": true, ".write": true } }, null, 2);
-      const temp = document.createElement('textarea');
-      temp.value = rulesText;
-      document.body.appendChild(temp);
-      temp.select();
-      document.execCommand('copy');
-      document.body.removeChild(temp);
+      navigator.clipboard?.writeText(rulesText).catch(() => {
+        const temp = document.createElement('textarea');
+        temp.value = rulesText;
+        document.body.appendChild(temp);
+        temp.select();
+        document.execCommand('copy');
+        document.body.removeChild(temp);
+      });
       showToast('📋 已複製安全規則！請貼到 Firebase 規則分頁並按「發布」');
     };
 
@@ -1561,7 +1605,7 @@
             saveState();
             renderSettingsStudentList();
             renderSettingsRulesList();
-            showToast('🎉 備份資料已成功匯入並套用！');
+            showToast('🎉 備份資料已成功匯入並同步至雲端！');
           }
         } catch (err) {
           showToast('❌ 備份檔案格式不正確');
@@ -1584,7 +1628,7 @@
       );
     };
 
-    // ==================== 歷史紀錄與 CSV 報表匯出 ====================
+    // ==================== 歷史紀錄與 CSV 匯出 ====================
     window.openHistoryModal = function() {
       const container = document.getElementById('history-list-container');
       if (!appState.history || appState.history.length === 0) {
@@ -1642,7 +1686,7 @@
       showToast('📥 成績報表已匯出下載！');
     };
 
-    // ==================== 通用 UI 輔助函式 ====================
+    // ==================== 通用 UI 輔助 ====================
     window.closeModal = function(id) {
       document.getElementById(id).classList.add('hidden');
     };
